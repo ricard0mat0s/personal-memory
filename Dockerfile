@@ -39,5 +39,8 @@ USER appuser
 VOLUME ["/workspace"]
 EXPOSE 8000
 
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD ["python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8000), timeout=3).close()"]
+
 ENTRYPOINT ["personal-memory-server"]
 CMD ["/workspace"]
