@@ -45,6 +45,22 @@ for client and tunnel setup. For an offline example that does not require
 Auth0 or a running server, see
 `scripts/smoke_authenticated_retrieval.py`.
 
+### Docker Quick Start
+
+To self-host the published container image
+(`ghcr.io/ricard0mat0s/personal-memory:latest`) with automatic Watchtower
+updates:
+
+```bash
+cp .env.example .env
+mkdir -p workspace/memory && git -C workspace init && sudo chown -R 1000:1000 workspace
+docker compose up -d
+```
+
+See [Self-hosting with Docker Compose and Watchtower](docs/self-hosting-docker.md)
+for `.env` settings, UID `1000` Git workspace setup, host HTTPS proxy/tunnel
+configuration, Watchtower behavior, and `:sha-<shortsha>` rollbacks.
+
 ## Architecture
 
 The project has three main layers:
