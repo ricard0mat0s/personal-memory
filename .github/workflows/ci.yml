@@ -84,15 +84,15 @@ jobs:
             personal-memory:smoke
 
           for _ in $(seq 1 20); do
-            if python3 -c "import socket; socket.create_connection(('127.0.0.1', 8000), timeout=1).close()" 2>/dev/null; then
-              echo "Container is listening on TCP port 8000."
-              exit 0
-            fi
             state="$(docker inspect -f '{{.State.Status}}' "$container_name")"
             if [ "$state" != "running" ]; then
               echo "Container exited unexpectedly (state=$state):"
               docker logs "$container_name"
               exit 1
+            fi
+            if docker exec "$container_name" python -c "import socket; socket.create_connection(('127.0.0.1', 8000), timeout=1).close()" 2>/dev/null; then
+              echo "Container is listening on TCP port 8000."
+              exit 0
             fi
             sleep 1
           done
