@@ -76,6 +76,10 @@ uv sync --locked
 uv run personal-memory-server /path/to/memory-workspace
 ```
 
+To run the published container image with Docker Compose and Watchtower
+instead of `uv`, see
+[Self-hosting with Docker Compose and Watchtower](self-hosting-docker.md).
+
 Try a disposable workspace first (see
 [Auth0 and Postman](auth0-postman.md#run-the-server)); do not point initial
 experiments at the canonical personal-memory repository.

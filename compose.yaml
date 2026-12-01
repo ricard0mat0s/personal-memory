@@ -1,0 +1,25 @@
+services:
+  personal-memory:
+    image: ghcr.io/ricard0mat0s/personal-memory:latest
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8000:8000"
+    env_file:
+      - .env
+    environment:
+      # Override .env.example's 127.0.0.1 so the container listens on all interfaces.
+      MCP_HOST: "0.0.0.0"
+    volumes:
+      - "${MEMORY_WORKSPACE_PATH:-./workspace}:/workspace"
+    labels:
+      - "com.centurylinklabs.watchtower.enable=true"
+
+  watchtower:
+    image: nickfedor/watchtower:latest
+    restart: unless-stopped
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    environment:
+      WATCHTOWER_LABEL_ENABLE: "true"
+      WATCHTOWER_CLEANUP: "true"
+      WATCHTOWER_POLL_INTERVAL: "300"

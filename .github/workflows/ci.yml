@@ -45,3 +45,102 @@ jobs:
         run: uv sync --locked
       - name: Check source types
         run: uv run --no-sync mypy
+
+  docker-smoke:
+    name: Container smoke test (linux/amd64)
+    needs: [tests, typecheck]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build container image (linux/amd64)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: personal-memory:smoke
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Run container startup smoke test
+        run: |
+          set -euo pipefail
+          container_name="personal-memory-smoke"
+          cleanup() {
+            docker rm -f "$container_name" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+
+          docker run -d \
+            --name "$container_name" \
+            -p 127.0.0.1:8000:8000 \
+            -e AUTH0_ISSUER=https://example.auth0.com/ \
+            -e AUTH0_AUDIENCE=https://memory.example.com/mcp \
+            -e MCP_RESOURCE_URL=https://memory.example.com/mcp \
+            -e AUTH0_ALLOWED_SUBJECTS='auth0|smoke-test' \
+            personal-memory:smoke
+
+          for _ in $(seq 1 20); do
+            state="$(docker inspect -f '{{.State.Status}}' "$container_name")"
+            if [ "$state" != "running" ]; then
+              echo "Container exited unexpectedly (state=$state):"
+              docker logs "$container_name"
+              exit 1
+            fi
+            if docker exec "$container_name" python -c "import socket; socket.create_connection(('127.0.0.1', 8000), timeout=1).close()" 2>/dev/null; then
+              echo "Container is listening on TCP port 8000."
+              exit 0
+            fi
+            sleep 1
+          done
+
+          echo "Timed out waiting for TCP port 8000:"
+          docker logs "$container_name"
+          exit 1
+
+  publish-image:
+    name: Publish container image (GHCR)
+    needs: [tests, typecheck, docker-smoke]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=raw,value=latest
+            type=sha,prefix=sha-,format=short
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.description=Private, Git-backed durable memory for supported AI clients.
+            org.opencontainers.image.licenses=MIT
+      - name: Build and push multi-arch image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
