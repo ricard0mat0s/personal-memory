@@ -36,6 +36,50 @@ Canonical Memory Repository is the sole persistence model.
 See [ADR-0002](adr/0002-deep-module-architecture.md) for the rationale behind
 these boundaries.
 
+### Runtime Flows
+
+Domain terms below follow [docs/CONTEXT.md](CONTEXT.md).
+
+#### System Overview
+
+```mermaid
+flowchart LR
+    User["User"] --> Client["Memory Client (AI Agent)"]
+    Auth0["Auth0"] -- "Issue token" --> Client
+    Client -- "Streamable HTTP" --> Connector["Authorized Connector"]
+    Connector --> Ops["search / read / propose / apply"]
+    Ops --> Workspace["MemoryWorkspace"]
+    Workspace -- "read and write operations" --> Files["Markdown files"]
+    Connector -- "commit" --> Git["GitUpdateRecorder"]
+    Git --> Files
+```
+
+#### Two-Phase Write Flow
+
+Reads (`search_memory`, `read_memory`) require `memory:read` and run within a
+bounded Retrieval Request (at most 3 pages and ~1,500 words). Writes require
+`memory:write` and are always two-phase so no Memory Page changes without
+Explicit Approval and a Conflict Gate check:
+
+```mermaid
+sequenceDiagram
+    participant U as User
+    participant C as Memory Client
+    participant S as Authorized Connector (mcp/)
+    participant W as MemoryWorkspace
+    participant G as GitUpdateRecorder
+
+    C->>S: propose_create / propose_update (memory:write)
+    S->>W: validate frontmatter & build unified diff
+    S-->>C: proposal_id + diff (TTL & principal-bound)
+    C->>U: present exact Proposed Update
+    U->>C: Explicit Approval
+    C->>S: apply_update(proposal_id)
+    S->>W: Conflict Gate check + atomic file write
+    S->>G: commit target page only
+    S-->>C: applied update (page_id, version_token)
+```
+
 ### Code Shape
 
 ```text
