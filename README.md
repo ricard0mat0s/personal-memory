@@ -61,6 +61,19 @@ See [Self-hosting with Docker Compose and Watchtower](docs/self-hosting-docker.m
 for `.env` settings, UID `1000` Git workspace setup, host HTTPS proxy/tunnel
 configuration, Watchtower behavior, and `:sha-<shortsha>` rollbacks.
 
+## MCP Tools
+
+All tool calls require an authenticated Auth0 bearer token with the matching
+scope:
+
+| Tool | Scope | Role |
+| :--- | :--- | :--- |
+| `search_memory` | `memory:read` | Deterministic scoped search; starts or reuses a bounded `Retrieval Request` |
+| `read_memory` | `memory:read` | Reads a `Memory Page` within the request's page and word caps |
+| `propose_create` | `memory:write` | Validates a new `Memory Page` and returns a short-lived `Proposed Update` |
+| `propose_update` | `memory:write` | Builds an exact unified diff tied to the target page's current version |
+| `apply_update` | `memory:write` | Enforces the `Conflict Gate`, writes atomically, and commits via Git |
+
 ## Architecture
 
 The project has three main layers:
@@ -77,5 +90,15 @@ The project has three main layers:
   applied and recorded as Git commits for the target page only.
 
 Parsing, validation, ranking, budgeting, and diff generation remain private
-workspace implementation details. The architecture and module boundaries are
-described in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+workspace implementation details. The architecture, module boundaries, and
+runtime flows are described in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## Documentation
+
+- **Domain vocabulary:** [docs/CONTEXT.md](docs/CONTEXT.md)
+- **Architecture & runtime flows:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+- **Architectural decisions (ADRs):**
+  - [ADR-0001: MCP OAuth user login via Auth0 DCR](docs/adr/0001-mcp-oauth-user-login-via-auth0-dcr.md)
+  - [ADR-0002: Deep module architecture](docs/adr/0002-deep-module-architecture.md)
+- **Connecting ChatGPT and Codex:** [docs/connect-memory-clients.md](docs/connect-memory-clients.md)
+- **Self-hosting with Docker Compose and Watchtower:** [docs/self-hosting-docker.md](docs/self-hosting-docker.md)
