@@ -56,9 +56,9 @@ flowchart LR
 #### Two-Phase Write Flow
 
 Reads (`search_memory`, `read_memory`) require `memory:read` and run within a
-bounded `Retrieval Request` (at most 3 pages and ~1,500 words). Writes require
-`memory:write` and are always two-phase so no `Memory Page` changes without
-`Explicit Approval` and a `Conflict Gate` check:
+bounded Retrieval Request (at most 3 pages and ~1,500 words). Writes require
+`memory:write` and are always two-phase so no Memory Page changes without
+Explicit Approval and a Conflict Gate check:
 
 ```mermaid
 sequenceDiagram
@@ -76,7 +76,7 @@ sequenceDiagram
     C->>S: apply_update(proposal_id)
     S->>W: Conflict Gate check + atomic file write
     S->>G: commit target page only
-    S-->>C: applied update + commit reference
+    S-->>C: applied update (page_id, version_token)
 ```
 
 ### Code Shape

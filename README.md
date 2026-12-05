@@ -68,11 +68,11 @@ scope:
 
 | Tool | Scope | Role |
 | :--- | :--- | :--- |
-| `search_memory` | `memory:read` | Deterministic scoped search; starts or reuses a bounded `Retrieval Request` |
-| `read_memory` | `memory:read` | Reads a `Memory Page` within the request's page and word caps |
-| `propose_create` | `memory:write` | Validates a new `Memory Page` and returns a short-lived `Proposed Update` |
+| `search_memory` | `memory:read` | Deterministic scoped search; starts a new bounded Retrieval Request |
+| `read_memory` | `memory:read` | Reads a Memory Page within the Retrieval Request's page and word caps |
+| `propose_create` | `memory:write` | Validates a new Memory Page and returns a short-lived Proposed Update |
 | `propose_update` | `memory:write` | Builds an exact unified diff tied to the target page's current version |
-| `apply_update` | `memory:write` | Enforces the `Conflict Gate`, writes atomically, and commits via Git |
+| `apply_update` | `memory:write` | Enforces the Conflict Gate, writes atomically, and commits via Git |
 
 ## Architecture
 
