@@ -92,13 +92,3 @@ The project has three main layers:
 Parsing, validation, ranking, budgeting, and diff generation remain private
 workspace implementation details. The architecture, module boundaries, and
 runtime flows are described in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
-
-## Documentation
-
-- **Domain vocabulary:** [docs/CONTEXT.md](docs/CONTEXT.md)
-- **Architecture & runtime flows:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
-- **Architectural decisions (ADRs):**
-  - [ADR-0001: MCP OAuth user login via Auth0 DCR](docs/adr/0001-mcp-oauth-user-login-via-auth0-dcr.md)
-  - [ADR-0002: Deep module architecture](docs/adr/0002-deep-module-architecture.md)
-- **Connecting ChatGPT and Codex:** [docs/connect-memory-clients.md](docs/connect-memory-clients.md)
-- **Self-hosting with Docker Compose and Watchtower:** [docs/self-hosting-docker.md](docs/self-hosting-docker.md)

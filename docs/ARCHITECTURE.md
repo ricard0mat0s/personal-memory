@@ -44,13 +44,14 @@ Domain terms below follow [docs/CONTEXT.md](CONTEXT.md).
 
 ```mermaid
 flowchart LR
-    User(["User"]) --> Client["Memory Client (ChatGPT / Codex)"]
-    Auth0["Auth0 (OAuth / RS256 JWT)"] -. "issues token" .-> Client
-    Client -- "MCP over Streamable HTTP (Bearer JWT)" --> Server["Authorized Connector (server.py + mcp/)"]
-    Server -- "search / read / propose / apply" --> Workspace["MemoryWorkspace (workspace/)"]
-    Workspace -- "read & atomic write" --> Repo[("Canonical Memory Repository (Markdown + YAML)")]
-    Server -- "target-only commit" --> Git["GitUpdateRecorder (git.py)"]
-    Git --> Repo
+    User["User"] --> Client["Memory Client (AI Agent)"]
+    Auth0["Auth0"] -- "Issue token" --> Client
+    Client -- "Streamable HTTP" --> Connector["Authorized Connector"]
+    Connector --> Ops["search / read / propose / apply"]
+    Ops --> Workspace["MemoryWorkspace"]
+    Workspace -- "read and write operations" --> Files["Markdown files"]
+    Connector -- "commit" --> Git["GitUpdateRecorder"]
+    Git --> Files
 ```
 
 #### Two-Phase Write Flow
