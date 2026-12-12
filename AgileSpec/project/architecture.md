@@ -1,6 +1,14 @@
 # Architecture
 
-### Module Boundaries and Dependency Direction
+## Technology Stack & Constraints
+
+- **Language & Runtime:** Python 3.12+ managed with `uv` (`uv.lock` pinned).
+- **Core Libraries:** `mcp>=2.0,<3.0` (Streamable HTTP MCP server), `PyYAML` (frontmatter parsing), `PyJWT[crypto]` + `auth0-server-python` (Auth0 RS256 JWT verification & MCP OAuth metadata), `pydantic-settings` (configuration).
+- **Persistence:** Local filesystem Markdown files with YAML frontmatter under `<workspace>/memory/`, versioned in Git.
+- **Verification:** `pytest` (unit, behavioral, and architecture boundary tests), `mypy` (strict source typechecking).
+- **Deployment:** Multi-arch Docker image (`linux/amd64`, `linux/arm64`) published to GHCR, self-hosted via Docker Compose and Watchtower.
+
+## Module Boundaries and Dependency Direction
 
 `personal_memory` is organized around deep modules with thin public interfaces
 and a strictly acyclic dependency direction:
@@ -33,14 +41,15 @@ root is supplied when constructing `MemoryWorkspace`, and tests use temporary
 directories. Do not add a repository port or fake repository while the
 Canonical Memory Repository is the sole persistence model.
 
-See [ADR-0002](adr/0002-deep-module-architecture.md) for the rationale behind
-these boundaries.
+Architectural Decision Records remain in `docs/adr/`:
+- [ADR-0001: MCP OAuth user login via Auth0 DCR](../../docs/adr/0001-mcp-oauth-user-login-via-auth0-dcr.md)
+- [ADR-0002: Deep module architecture](../../docs/adr/0002-deep-module-architecture.md)
 
-### Runtime Flows
+## Runtime Flows
 
-Domain terms below follow [docs/CONTEXT.md](CONTEXT.md).
+Domain terms below follow [domain.md](domain.md).
 
-#### System Overview
+### System Overview
 
 ```mermaid
 flowchart LR
@@ -54,7 +63,7 @@ flowchart LR
     Git --> Files
 ```
 
-#### Two-Phase Write Flow
+### Two-Phase Write Flow
 
 Reads (`search_memory`, `read_memory`) require `memory:read` and run within a
 bounded Retrieval Request (at most 3 pages and ~1,500 words). Writes require
@@ -80,7 +89,7 @@ sequenceDiagram
     S-->>C: applied update (page_id, version_token)
 ```
 
-### Code Shape
+## Code Shape
 
 ```text
 src/personal_memory/

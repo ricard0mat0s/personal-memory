@@ -91,4 +91,4 @@ The project has three main layers:
 
 Parsing, validation, ranking, budgeting, and diff generation remain private
 workspace implementation details. The architecture, module boundaries, and
-runtime flows are described in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+runtime flows are described in [AgileSpec/project/architecture.md](AgileSpec/project/architecture.md).
