@@ -1257,3 +1257,276 @@ related_pages: []
 
     assert changed_page.rstrip().endswith("changed1999")
     assert workspace.search_memory(request) == ()
+
+
+def test_propose_delete_returns_exact_diff_without_removing_the_page(
+    tmp_path: Path,
+) -> None:
+    current = PERMITTED_MEMORY_PAGE.format(memory_scope="individual_project")
+    write_memory_page(tmp_path, "projects/old.md", current)
+    workspace = MemoryWorkspace(tmp_path)
+
+    proposal = workspace.propose_delete("projects/old.md")
+
+    assert proposal == ProposedUpdate(
+        page_id="projects/old.md",
+        version_token=sha256(current.encode("utf-8")).hexdigest(),
+        diff=(
+            "--- a/memory/projects/old.md\n"
+            "+++ /dev/null\n"
+            "@@ -1,9 +0,0 @@\n"
+            "----\n"
+            "-title: Project preferences\n"
+            "-scope: individual_project\n"
+            "-related_pages: []\n"
+            "----\n"
+            "-\n"
+            "-# Project preferences\n"
+            "-\n"
+            "-Prefer small, verifiable milestones.\n"
+        ),
+    )
+    assert (tmp_path / "memory" / "projects" / "old.md").read_text(
+        encoding="utf-8"
+    ) == current
+
+
+@pytest.mark.parametrize(
+    ("page_id", "message"),
+    [
+        ("", "non-empty"),
+        ("   ", "non-empty"),
+        (None, "non-empty"),  # type: ignore[list-item]
+        ("missing.md", "does not exist"),
+        ("notes.txt", "does not exist"),
+        ("../outside.md", "does not exist"),
+        ("/etc/passwd", "does not exist"),
+    ],
+)
+def test_propose_delete_rejects_invalid_or_missing_targets(
+    tmp_path: Path,
+    page_id: str,
+    message: str,
+) -> None:
+    original = PERMITTED_MEMORY_PAGE.format(memory_scope="individual_project")
+    write_memory_page(tmp_path, "direction.md", original)
+    (tmp_path / "memory" / "notes.txt").write_text("Not markdown.\n", encoding="utf-8")
+    (tmp_path / "outside.md").write_text("Outside.\n", encoding="utf-8")
+    workspace = MemoryWorkspace(tmp_path)
+
+    with pytest.raises(MemoryProposalError, match=message):
+        workspace.propose_delete(page_id)
+
+    assert (tmp_path / "memory" / "direction.md").read_text(
+        encoding="utf-8"
+    ) == original
+    assert (tmp_path / "outside.md").read_text(encoding="utf-8") == "Outside.\n"
+
+
+def test_propose_delete_rejects_symlink_target_inside_memory_root(
+    tmp_path: Path,
+) -> None:
+    original = PERMITTED_MEMORY_PAGE.format(memory_scope="individual_project")
+    write_memory_page(tmp_path, "direction.md", original)
+    link = tmp_path / "memory" / "alias.md"
+    try:
+        link.symlink_to(tmp_path / "memory" / "direction.md")
+    except OSError as error:
+        if sys.platform == "win32" and error.winerror == 1314:
+            pytest.skip("Windows requires symlink privileges for this test.")
+        raise
+    workspace = MemoryWorkspace(tmp_path)
+
+    with pytest.raises(MemoryProposalError, match="link"):
+        workspace.propose_delete("alias.md")
+
+    assert link.is_symlink()
+    assert (tmp_path / "memory" / "direction.md").read_text(
+        encoding="utf-8"
+    ) == original
+
+
+def test_apply_update_deletes_only_approved_target_preserving_parent_dir_and_referencing_pages(
+    tmp_path: Path,
+) -> None:
+    target_markdown = PERMITTED_MEMORY_PAGE.format(memory_scope="individual_project")
+    referencing_markdown = target_markdown.replace(
+        "Project preferences", "Referencing page"
+    ).replace("related_pages: []", "related_pages:\n  - projects/old.md")
+    write_memory_page(tmp_path, "projects/old.md", target_markdown)
+    write_memory_page(tmp_path, "keep.md", referencing_markdown)
+    workspace = MemoryWorkspace(tmp_path)
+    proposal = workspace.propose_delete("projects/old.md")
+
+    result = workspace.apply_update(proposal, ExplicitApproval.for_proposal(proposal))
+
+    assert result == AppliedUpdate(
+        page_id="projects/old.md",
+        previous_version_token=sha256(target_markdown.encode("utf-8")).hexdigest(),
+        version_token=None,
+    )
+    assert not (tmp_path / "memory" / "projects" / "old.md").exists()
+    assert (tmp_path / "memory" / "projects").is_dir()
+    assert (tmp_path / "memory" / "keep.md").read_text(
+        encoding="utf-8"
+    ) == referencing_markdown
+    results = workspace.search_memory(RetrievalRequest("Referencing"))
+    assert [entry.page_id for entry in results] == ["keep.md"]
+
+
+def test_apply_update_deleting_last_page_allows_empty_workspace_and_slug_recreation(
+    tmp_path: Path,
+) -> None:
+    original = PERMITTED_MEMORY_PAGE.format(memory_scope="individual_project")
+    write_memory_page(tmp_path, "direction.md", original)
+    workspace = MemoryWorkspace(tmp_path)
+
+    delete_proposal = workspace.propose_delete("direction.md")
+    workspace.apply_update(
+        delete_proposal, ExplicitApproval.for_proposal(delete_proposal)
+    )
+
+    assert not (tmp_path / "memory" / "direction.md").exists()
+    assert workspace.search_memory(RetrievalRequest("project")) == ()
+
+    recreated_markdown = original.replace("verifiable", "fresh")
+    create_proposal = workspace.propose_create("direction.md", recreated_markdown)
+    created = workspace.apply_update(
+        create_proposal, ExplicitApproval.for_proposal(create_proposal)
+    )
+    assert created.previous_version_token is None
+    assert (tmp_path / "memory" / "direction.md").read_text(
+        encoding="utf-8"
+    ) == recreated_markdown
+
+
+def test_apply_update_refuses_stale_or_externally_removed_deletion_proposals(
+    tmp_path: Path,
+) -> None:
+    original = PERMITTED_MEMORY_PAGE.format(memory_scope="individual_project")
+    modified = original.replace("verifiable", "modified")
+    write_memory_page(tmp_path, "a.md", original)
+    write_memory_page(tmp_path, "b.md", original)
+    workspace = MemoryWorkspace(tmp_path)
+
+    stale_proposal = workspace.propose_delete("a.md")
+    removed_proposal = workspace.propose_delete("b.md")
+    write_memory_page(tmp_path, "a.md", modified)
+    (tmp_path / "memory" / "b.md").unlink()
+
+    with pytest.raises(MemoryApplicationError, match="Current Memory changed"):
+        workspace.apply_update(
+            stale_proposal, ExplicitApproval.for_proposal(stale_proposal)
+        )
+    assert (tmp_path / "memory" / "a.md").read_text(encoding="utf-8") == modified
+
+    with pytest.raises(MemoryApplicationError, match="does not exist"):
+        workspace.apply_update(
+            removed_proposal, ExplicitApproval.for_proposal(removed_proposal)
+        )
+
+
+def test_apply_update_refuses_deletion_when_target_replaced_with_symlink(
+    tmp_path: Path,
+) -> None:
+    original = PERMITTED_MEMORY_PAGE.format(memory_scope="individual_project")
+    write_memory_page(tmp_path, "direction.md", original)
+    write_memory_page(tmp_path, "other.md", original)
+    workspace = MemoryWorkspace(tmp_path)
+    proposal = workspace.propose_delete("direction.md")
+    target = tmp_path / "memory" / "direction.md"
+    target.unlink()
+    try:
+        target.symlink_to(tmp_path / "memory" / "other.md")
+    except OSError as error:
+        if sys.platform == "win32" and error.winerror == 1314:
+            pytest.skip("Windows requires symlink privileges for this test.")
+        raise
+
+    with pytest.raises(MemoryApplicationError, match="link"):
+        workspace.apply_update(proposal, ExplicitApproval.for_proposal(proposal))
+
+    assert target.is_symlink()
+    assert (tmp_path / "memory" / "other.md").read_text(encoding="utf-8") == original
+
+
+def test_apply_update_refuses_replayed_foreign_and_reconstructed_deletion_approvals(
+    tmp_path: Path,
+) -> None:
+    original = PERMITTED_MEMORY_PAGE.format(memory_scope="individual_project")
+    local_root = tmp_path / "local"
+    foreign_root = tmp_path / "foreign"
+    write_memory_page(local_root, "direction.md", original)
+    write_memory_page(foreign_root, "direction.md", original)
+    local_workspace = MemoryWorkspace(local_root)
+    foreign_workspace = MemoryWorkspace(foreign_root)
+
+    local_proposal = local_workspace.propose_delete("direction.md")
+    foreign_proposal = foreign_workspace.propose_delete("direction.md")
+
+    with pytest.raises(MemoryApplicationError, match="same workspace"):
+        local_workspace.apply_update(
+            foreign_proposal, ExplicitApproval.for_proposal(foreign_proposal)
+        )
+    with pytest.raises(MemoryApplicationError, match="exact Proposed Update"):
+        local_workspace.apply_update(
+            local_proposal,
+            ExplicitApproval(
+                page_id=local_proposal.page_id,
+                version_token=local_proposal.version_token,
+                diff=local_proposal.diff,
+            ),
+        )
+
+    local_approval = ExplicitApproval.for_proposal(local_proposal)
+    local_workspace.apply_update(local_proposal, local_approval)
+    write_memory_page(local_root, "direction.md", original)
+    with pytest.raises(MemoryApplicationError, match="already applied"):
+        local_workspace.apply_update(local_proposal, local_approval)
+    assert (local_root / "memory" / "direction.md").read_text(
+        encoding="utf-8"
+    ) == original
+
+
+def test_apply_update_restores_deleted_page_when_after_application_fails_and_allows_retry(
+    tmp_path: Path,
+) -> None:
+    original = PERMITTED_MEMORY_PAGE.format(memory_scope="individual_project")
+    write_memory_page(tmp_path, "direction.md", original)
+    workspace = MemoryWorkspace(tmp_path)
+    proposal = workspace.propose_delete("direction.md")
+    approval = ExplicitApproval.for_proposal(proposal)
+    target = tmp_path / "memory" / "direction.md"
+
+    def fail_recording(applied: AppliedUpdate) -> None:
+        assert not target.exists()
+        assert applied.version_token is None
+        raise RuntimeError("Synthetic recording failure.")
+
+    with pytest.raises(
+        MemoryApplicationError,
+        match="Approved update could not be recorded; Current Memory was restored.",
+    ):
+        workspace.apply_update(proposal, approval, after_application=fail_recording)
+
+    assert target.read_text(encoding="utf-8") == original
+
+    # Concurrent file conflict during rollback surfaces explicit rollback error
+    concurrent = original.replace("verifiable", "concurrent")
+
+    def fail_and_recreate(applied: AppliedUpdate) -> None:
+        target.write_text(concurrent, encoding="utf-8")
+        raise RuntimeError("Synthetic failure after concurrent write.")
+
+    with pytest.raises(
+        MemoryApplicationError,
+        match="could not be recorded or rolled back",
+    ):
+        workspace.apply_update(proposal, approval, after_application=fail_and_recreate)
+    assert target.read_text(encoding="utf-8") == concurrent
+
+    # Restore original content and retry cleanly
+    target.write_text(original, encoding="utf-8")
+    retried = workspace.apply_update(proposal, approval)
+    assert retried.version_token is None
+    assert not target.exists()

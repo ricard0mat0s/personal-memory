@@ -13,6 +13,7 @@ from typing import Generic, TypeVar
 
 from mcp.server.auth.provider import AccessToken, principal_components
 
+from personal_memory.git import UpdateOperation
 from personal_memory.workspace import MemoryWorkspace, ProposedUpdate
 
 DEFAULT_MAX_PENDING_REQUESTS = 128
@@ -37,6 +38,7 @@ class PendingProposal:
 
     workspace: MemoryWorkspace
     proposal: ProposedUpdate
+    operation: UpdateOperation
 
 
 class StateRegistry(Generic[_State]):
