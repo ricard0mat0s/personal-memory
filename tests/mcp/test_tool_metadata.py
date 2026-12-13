@@ -88,3 +88,9 @@ async def test_tools_list_preserves_existing_input_schema_structure(
         "markdown",
     }
     assert tools["propose_update"].input_schema["required"] == ["page_id", "markdown"]
+    assert set(tools["propose_delete"].input_schema["properties"]) == {"page_id"}
+    assert tools["propose_delete"].input_schema["required"] == ["page_id"]
+    delete_page_id_description = tools["propose_delete"].input_schema["properties"][
+        "page_id"
+    ]["description"]
+    assert "memory/" in delete_page_id_description

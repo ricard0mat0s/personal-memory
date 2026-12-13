@@ -9,7 +9,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from personal_memory.git import GitRecordingError, UpdateRecorder
+from personal_memory.git import GitRecordingError, UpdateOperation, UpdateRecorder
 from personal_memory.mcp._authz import require_scope
 from personal_memory.mcp._schemas import (
     AuthenticatedAppliedResult,
@@ -37,6 +37,7 @@ AVAILABLE_TOOLS = frozenset(
         "read_memory",
         "propose_create",
         "propose_update",
+        "propose_delete",
         "apply_update",
     }
 )
@@ -146,6 +147,8 @@ def register_tools(
 
     def _issue_proposal(
         propose: Callable[[MemoryWorkspace], ProposedUpdate],
+        *,
+        operation: UpdateOperation,
     ) -> AuthenticatedProposalResult:
         access_token = require_scope(runtime.write_scope)
         proposal_workspace = runtime.workspace.fresh()
@@ -154,7 +157,11 @@ def register_tools(
         except (MemoryProposalError, MemoryValidationError) as error:
             raise ToolError(str(error)) from error
         proposal_id = runtime.proposals.issue(
-            PendingProposal(workspace=proposal_workspace, proposal=proposal),
+            PendingProposal(
+                workspace=proposal_workspace,
+                proposal=proposal,
+                operation=operation,
+            ),
             access_token,
         )
         return AuthenticatedProposalResult(
@@ -178,7 +185,8 @@ def register_tools(
     ) -> AuthenticatedProposalResult:
         """Propose creating a new top-level Memory Page (lowercase .md slug directly inside memory/) with valid YAML frontmatter (title, scope, related_pages) without changing Current Memory."""
         return _issue_proposal(
-            lambda workspace: workspace.propose_create(page_id, markdown)
+            lambda workspace: workspace.propose_create(page_id, markdown),
+            operation="create",
         )
 
     def propose_update(
@@ -203,27 +211,44 @@ def register_tools(
     ) -> AuthenticatedProposalResult:
         """Propose complete replacement Markdown with valid YAML frontmatter (title, scope, related_pages) for an existing Memory Page without changing Current Memory."""
         return _issue_proposal(
-            lambda workspace: workspace.propose_update(page_id, markdown)
+            lambda workspace: workspace.propose_update(page_id, markdown),
+            operation="update",
+        )
+
+    def propose_delete(
+        page_id: Annotated[
+            str,
+            Field(
+                description=(
+                    "Relative path of the existing Memory Page inside memory/ "
+                    "to delete."
+                )
+            ),
+        ],
+    ) -> AuthenticatedProposalResult:
+        """Propose deleting an existing Memory Page from Current Memory without changing disk; requires explicit approval via apply_update."""
+        return _issue_proposal(
+            lambda workspace: workspace.propose_delete(page_id),
+            operation="delete",
         )
 
     def apply_update(proposal_id: str) -> AuthenticatedAppliedResult:
-        """Apply and commit a proposed update after the user approves its exact diff."""
+        """Apply and commit a proposed create, update, or delete after the user approves its exact diff."""
         access_token = require_scope(runtime.write_scope)
 
         try:
             with runtime.proposals.use(proposal_id, access_token) as pending:
-                is_create = pending.proposal.version_token is None
 
                 def record_applied_update(applied: AppliedUpdate) -> None:
                     runtime.recorder.record(
                         applied.page_id,
                         applied.version_token,
-                        create=is_create,
+                        operation=pending.operation,
                     )
 
                 runtime.recorder.prepare(
                     pending.proposal.page_id,
-                    create=is_create,
+                    operation=pending.operation,
                 )
                 applied = pending.workspace.apply_update(
                     pending.proposal,
@@ -249,6 +274,7 @@ def register_tools(
         ("read_memory", read_memory, _READ_ONLY),
         ("propose_create", propose_create, _NON_DESTRUCTIVE_WRITE),
         ("propose_update", propose_update, _NON_DESTRUCTIVE_WRITE),
+        ("propose_delete", propose_delete, _NON_DESTRUCTIVE_WRITE),
         ("apply_update", apply_update, _DESTRUCTIVE_WRITE),
     )
     for name, handler, annotations in tool_registrations:

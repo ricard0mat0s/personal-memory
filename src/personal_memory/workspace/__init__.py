@@ -4,8 +4,10 @@ import os
 import re
 from _thread import LockType
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from threading import Lock
+from typing import Literal
 
 from personal_memory.workspace._errors import (
     MemoryApplicationError,
@@ -24,7 +26,10 @@ from personal_memory.workspace._proposals import (
     ProposedUpdate,
     approval_matches,
     create_atomically,
+    delete_atomically,
+    has_link_component,
     propose_creation,
+    propose_deletion,
     propose_replacement,
     remove_created_target,
     replace_atomically,
@@ -60,6 +65,16 @@ _APPLICATION_LOCKS: dict[Path, LockType] = {}
 _NEW_PAGE_ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_-]*\.md$", flags=re.ASCII)
 
 
+_Operation = Literal["create", "update", "delete"]
+
+
+@dataclass(frozen=True, slots=True)
+class _PendingUpdate:
+    proposal: ProposedUpdate
+    operation: _Operation
+    markdown: str | None
+
+
 def _application_lock_for(memory_root: Path) -> LockType:
     with _APPLICATION_LOCKS_GUARD:
         return _APPLICATION_LOCKS.setdefault(memory_root, Lock())
@@ -72,7 +87,7 @@ class MemoryWorkspace:
         self._workspace_root = Path(workspace_root).resolve()
         self._memory_root = (self._workspace_root / "memory").resolve()
         self._request_token = object()
-        self._pending_updates: dict[int, tuple[ProposedUpdate, str]] = {}
+        self._pending_updates: dict[int, _PendingUpdate] = {}
         self._applied_updates: list[ProposedUpdate] = []
         self._application_lock = _application_lock_for(self._memory_root)
         self._load_pages()
@@ -147,9 +162,10 @@ class MemoryWorkspace:
 
         new_page = validate_memory_markdown(page_id, markdown, self._memory_root)
         proposal = propose_creation(new_page)
-        self._pending_updates[id(proposal)] = (
-            proposal,
-            new_page.markdown,
+        self._pending_updates[id(proposal)] = _PendingUpdate(
+            proposal=proposal,
+            operation="create",
+            markdown=new_page.markdown,
         )
         return proposal
 
@@ -171,9 +187,32 @@ class MemoryWorkspace:
         if replacement_page.markdown == current_page.markdown:
             raise MemoryProposalError("Replacement Markdown must change the page.")
         proposal = propose_replacement(current_page, replacement_page)
-        self._pending_updates[id(proposal)] = (
-            proposal,
-            replacement_page.markdown,
+        self._pending_updates[id(proposal)] = _PendingUpdate(
+            proposal=proposal,
+            operation="update",
+            markdown=replacement_page.markdown,
+        )
+        return proposal
+
+    def propose_delete(self, page_id: str) -> ProposedUpdate:
+        """Return a validated, exact deletion proposal without writing."""
+        if not isinstance(page_id, str) or not page_id.strip():
+            raise MemoryProposalError("Memory Page target must be non-empty.")
+
+        pages = {page.page_id: page for page in self._load_pages()}
+        current_page = pages.get(page_id)
+        if current_page is None:
+            raise MemoryProposalError("Memory Page target does not exist.")
+
+        target = self._memory_root / current_page.page_id
+        if has_link_component(target, self._memory_root):
+            raise MemoryProposalError("Memory Page target cannot be a link.")
+
+        proposal = propose_deletion(current_page)
+        self._pending_updates[id(proposal)] = _PendingUpdate(
+            proposal=proposal,
+            operation="delete",
+            markdown=None,
         )
         return proposal
 
@@ -206,18 +245,36 @@ class MemoryWorkspace:
             raise MemoryApplicationError("Explicit Approval was already applied.")
 
         pending_update = self._pending_updates.get(id(proposal))
-        if pending_update is None or pending_update[0] is not proposal:
+        if pending_update is None or pending_update.proposal is not proposal:
             raise MemoryApplicationError(
                 "Proposed Update was not issued by the same workspace."
             )
 
-        if proposal.version_token is None:
+        if pending_update.operation == "create":
+            assert pending_update.markdown is not None
             return self._apply_creation(
                 proposal,
-                pending_update[1],
+                pending_update.markdown,
                 after_application,
             )
+        if pending_update.operation == "delete":
+            return self._apply_deletion(
+                proposal,
+                after_application,
+            )
+        assert pending_update.markdown is not None
+        return self._apply_replacement(
+            proposal,
+            pending_update.markdown,
+            after_application,
+        )
 
+    def _apply_replacement(
+        self,
+        proposal: ProposedUpdate,
+        replacement_markdown: str,
+        after_application: Callable[[AppliedUpdate], None] | None,
+    ) -> AppliedUpdate:
         pages = {page.page_id: page for page in self._load_pages()}
         current_page = pages.get(proposal.page_id)
         if current_page is None:
@@ -228,7 +285,6 @@ class MemoryWorkspace:
                 "Current Memory changed after this update was proposed."
             )
 
-        replacement_markdown = pending_update[1]
         replacement_page = validate_memory_markdown(
             current_page.page_id,
             replacement_markdown,
@@ -259,6 +315,45 @@ class MemoryWorkspace:
                 target,
                 current_page.markdown,
                 replacement_page.markdown,
+                self._memory_root,
+            ),
+        )
+
+    def _apply_deletion(
+        self,
+        proposal: ProposedUpdate,
+        after_application: Callable[[AppliedUpdate], None] | None,
+    ) -> AppliedUpdate:
+        pages = {page.page_id: page for page in self._load_pages()}
+        current_page = pages.get(proposal.page_id)
+        if current_page is None:
+            raise MemoryApplicationError("Memory Page target does not exist.")
+        current_version = page_version(current_page)
+        if current_version != proposal.version_token:
+            raise MemoryApplicationError(
+                "Current Memory changed after this update was proposed."
+            )
+
+        self._require_matching_proposal(proposal, propose_deletion(current_page))
+
+        target = self._memory_root / current_page.page_id
+        delete_atomically(
+            target,
+            current_page.markdown,
+            self._memory_root,
+        )
+        applied = AppliedUpdate(
+            page_id=current_page.page_id,
+            previous_version_token=current_version,
+            version_token=None,
+        )
+        return self._finalize_application(
+            proposal,
+            applied,
+            after_application,
+            rollback=lambda: create_atomically(
+                target,
+                current_page.markdown,
                 self._memory_root,
             ),
         )

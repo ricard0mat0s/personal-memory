@@ -49,6 +49,7 @@ async def test_launched_server_searches_and_reads_with_owner_token(tmp_path: Pat
                     "read_memory",
                     "propose_create",
                     "propose_update",
+                    "propose_delete",
                     "apply_update",
                 }
                 search = await client.call_tool("search_memory", {"query": "direction"})

@@ -5,11 +5,15 @@ from __future__ import annotations
 from hashlib import sha256
 from pathlib import Path
 from subprocess import PIPE, CompletedProcess, run
-from typing import Protocol
+from typing import Literal, Protocol
+
+UpdateOperation = Literal["create", "update", "delete"]
+_VALID_OPERATIONS = frozenset({"create", "update", "delete"})
 
 __all__ = [
     "GitRecordingError",
     "GitUpdateRecorder",
+    "UpdateOperation",
     "UpdateRecorder",
 ]
 
@@ -21,15 +25,20 @@ class GitRecordingError(RuntimeError):
 class UpdateRecorder(Protocol):
     """Record one already-applied update in the canonical Git repository."""
 
-    def prepare(self, page_id: str, *, create: bool = False) -> None:
+    def prepare(
+        self,
+        page_id: str,
+        *,
+        operation: UpdateOperation = "update",
+    ) -> None:
         """Refuse application when Git cannot record exactly this target."""
 
     def record(
         self,
         page_id: str,
-        version_token: str,
+        version_token: str | None,
         *,
-        create: bool = False,
+        operation: UpdateOperation = "update",
     ) -> None:
         """Commit the verified target."""
 
@@ -40,8 +49,15 @@ class GitUpdateRecorder:
     def __init__(self, workspace_root: str | Path) -> None:
         self._workspace_root = Path(workspace_root).resolve()
 
-    def prepare(self, page_id: str, *, create: bool = False) -> None:
+    def prepare(
+        self,
+        page_id: str,
+        *,
+        operation: UpdateOperation = "update",
+    ) -> None:
         """Check that Git can make a target-only commit before application."""
+        if operation not in _VALID_OPERATIONS:
+            raise GitRecordingError("Unsupported update operation.")
         target = self._target_path(page_id)
         repository_root = Path(
             self._run("rev-parse", "--show-toplevel").stdout.strip()
@@ -52,7 +68,7 @@ class GitUpdateRecorder:
             )
         self._run("var", "GIT_AUTHOR_IDENT")
         self._run("var", "GIT_COMMITTER_IDENT")
-        if create:
+        if operation == "create":
             self._prepare_create(target)
             return
         self._run("ls-files", "--error-unmatch", "--", target)
@@ -92,12 +108,19 @@ class GitUpdateRecorder:
     def record(
         self,
         page_id: str,
-        version_token: str,
+        version_token: str | None,
         *,
-        create: bool = False,
+        operation: UpdateOperation = "update",
     ) -> None:
-        """Commit only the newly applied target after verifying its content."""
+        """Commit only the newly applied target after verifying its disk state."""
+        if operation not in _VALID_OPERATIONS:
+            raise GitRecordingError("Unsupported update operation.")
         target = self._target_path(page_id)
+        if operation == "delete":
+            self._record_delete(page_id, target, version_token)
+            return
+        if version_token is None:
+            raise GitRecordingError("Approved Memory Page cannot be recorded.")
         try:
             actual_version = sha256(
                 (self._workspace_root / target).read_bytes()
@@ -108,7 +131,7 @@ class GitUpdateRecorder:
             raise GitRecordingError(
                 "Memory Page changed before its approved update could be recorded."
             )
-        if create:
+        if operation == "create":
             self._run("add", "--", target)
             try:
                 self._run(
@@ -135,6 +158,34 @@ class GitUpdateRecorder:
             "--only",
             "-m",
             f"memory: update {page_id}",
+            "--",
+            target,
+        )
+
+    def _record_delete(
+        self,
+        page_id: str,
+        target: str,
+        version_token: str | None,
+    ) -> None:
+        if version_token is not None:
+            raise GitRecordingError(
+                "Approved deletion cannot record a post-delete version."
+            )
+        target_path = self._workspace_root / target
+        if (
+            target_path.exists()
+            or target_path.is_symlink()
+            or target_path.is_junction()
+        ):
+            raise GitRecordingError(
+                "Memory Page still exists before its approved deletion could be recorded."
+            )
+        self._run(
+            "commit",
+            "--only",
+            "-m",
+            f"memory: delete {page_id}",
             "--",
             target,
         )

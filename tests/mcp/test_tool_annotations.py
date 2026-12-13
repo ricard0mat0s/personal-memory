@@ -26,5 +26,6 @@ async def test_tools_declare_their_effect_so_clients_can_confirm_writes(
         "read_memory": (True, None, False),
         "propose_create": (False, False, False),
         "propose_update": (False, False, False),
+        "propose_delete": (False, False, False),
         "apply_update": (False, True, False),
     }
