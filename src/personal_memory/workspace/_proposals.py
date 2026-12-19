@@ -49,11 +49,11 @@ class ExplicitApproval:
 
 @dataclass(frozen=True, slots=True)
 class AppliedUpdate:
-    """Observable result of replacing one Current Memory page."""
+    """Observable result of creating, replacing, or deleting a Current Memory page."""
 
     page_id: str
     previous_version_token: str | None
-    version_token: str
+    version_token: str | None
 
 
 def propose_creation(new_page: MemoryPage) -> ProposedUpdate:
@@ -93,6 +93,23 @@ def propose_replacement(
     )
 
 
+def propose_deletion(current_page: MemoryPage) -> ProposedUpdate:
+    """Create a deterministic unified diff for removing a page without writing."""
+    diff = "".join(
+        unified_diff(
+            current_page.markdown.splitlines(keepends=True),
+            [],
+            fromfile=f"a/memory/{current_page.page_id}",
+            tofile="/dev/null",
+        )
+    )
+    return ProposedUpdate(
+        page_id=current_page.page_id,
+        version_token=page_version(current_page),
+        diff=diff,
+    )
+
+
 def approval_matches(
     approval: ExplicitApproval,
     proposal: ProposedUpdate,
@@ -112,6 +129,16 @@ def approval_matches(
     )
 
 
+def has_link_component(target: Path, memory_root: Path) -> bool:
+    """Return whether target or any parent inside memory_root is a link."""
+    current_path = target
+    while current_path != memory_root:
+        if current_path.is_symlink() or current_path.is_junction():
+            return True
+        current_path = current_path.parent
+    return False
+
+
 def _require_permitted_target(target: Path, memory_root: Path) -> None:
     resolved_root = memory_root.resolve()
     resolved_target = target.resolve()
@@ -119,13 +146,10 @@ def _require_permitted_target(target: Path, memory_root: Path) -> None:
         raise MemoryApplicationError(
             "Memory Page target moved outside Permitted Memory."
         )
-    current_path = target
-    while current_path != memory_root:
-        if current_path.is_symlink() or current_path.is_junction():
-            raise MemoryApplicationError(
-                "Memory Page target cannot be applied through a link."
-            )
-        current_path = current_path.parent
+    if has_link_component(target, memory_root):
+        raise MemoryApplicationError(
+            "Memory Page target cannot be applied through a link."
+        )
 
 
 def replace_atomically(
@@ -236,4 +260,36 @@ def remove_created_target(
     except OSError as error:
         raise MemoryApplicationError(
             "The created page could not be removed during rollback."
+        ) from error
+
+
+def delete_atomically(
+    target: Path,
+    expected_markdown: str,
+    memory_root: Path,
+) -> None:
+    """Remove an existing page after verifying containment and exact content."""
+    try:
+        for attempt in range(3):
+            _require_permitted_target(target, memory_root)
+            if target.read_text(encoding="utf-8") != expected_markdown:
+                raise MemoryApplicationError(
+                    "Current Memory changed while applying this update."
+                )
+            try:
+                target.unlink()
+                break
+            except PermissionError:
+                if os.name != "nt" or attempt == 2:
+                    raise
+                time.sleep(0.01 * (attempt + 1))
+    except MemoryApplicationError:
+        raise
+    except FileNotFoundError as error:
+        raise MemoryApplicationError(
+            "Current Memory changed while applying this update."
+        ) from error
+    except OSError as error:
+        raise MemoryApplicationError(
+            "The approved update could not be applied atomically."
         ) from error

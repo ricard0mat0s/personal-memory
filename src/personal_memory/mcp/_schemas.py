@@ -52,7 +52,7 @@ class AuthenticatedAppliedResult(BaseModel):
 
     page_id: str
     previous_version_token: str | None
-    version_token: str
+    version_token: str | None
 
 
 def to_mcp_search_result(result: SearchResult) -> McpSearchResult:
